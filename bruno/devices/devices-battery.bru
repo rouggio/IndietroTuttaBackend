@@ -1,0 +1,15 @@
+meta {
+  name: devices-battery
+  type: http
+  seq: 40
+}
+
+get {
+  url: {{baseUrl}}/boats/{{deviceId}}/battery
+  body: none
+  auth: none
+}
+
+vars:pre-request {
+  deviceId: 14:C1:9F:CD:6D:FC
+}

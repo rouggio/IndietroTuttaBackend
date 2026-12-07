@@ -143,6 +143,45 @@ function boatRecord(id) {
 // last switch this browser happened to make.
 const boatServerState = new Map(); // deviceId -> { mode, base } | { error }
 
+// Battery is read from the boat's own /status over LAN (the value exists only
+// on the device). Same "one round-trip on open, never a stale value" rule as
+// the Server row.
+const boatBatteryState = new Map(); // deviceId -> { pct, v, charging, low } | { error }
+function boatBatteryText(id) {
+    const st = boatBatteryState.get(id);
+    if (!st) return "…";
+    if (st.error) return st.error;
+    const parts = [];
+    if (typeof st.pct === "number") parts.push(`${Math.round(st.pct)}%`);
+    if (typeof st.v === "number") parts.push(`${st.v.toFixed(2)} V`);
+    if (st.charging) parts.push("charging");
+    return parts.length ? parts.join(" · ") : "-";
+}
+async function loadBoatBattery(id) {
+    try {
+        const res = await fetch(`/boats/${encodeURIComponent(id)}/battery`, { method: "GET" });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            boatBatteryState.set(id, {
+                error: res.status === 409 ? "no LAN address known" : "unreachable over LAN",
+            });
+        } else {
+            boatBatteryState.set(id, {
+                pct: j.pct, v: j.v, charging: !!j.charging,
+                low: !!(j.critical || j.low),
+            });
+        }
+    } catch (e) {
+        boatBatteryState.set(id, { error: "unreachable over LAN" });
+    }
+    const el = document.getElementById("boat-info-battery");
+    if (el) {
+        el.textContent = boatBatteryText(id);
+        const st = boatBatteryState.get(id);
+        el.style.color = st && !st.error && st.low ? "#c0392b" : "";
+    }
+}
+
 // Are we being served by Render? Then the boat portal is unreachable (private
 // address): the switch only works from the laptop backend, and the DEV address
 // is derived server-side from the machine serving the page.
@@ -225,6 +264,7 @@ window.openBoatInfo = function (id) {
                 <tr><td>Device</td><td>${esc(id)}</td></tr>
                 <tr><td>Status</td><td>${esc(d.status || "-")}</td></tr>
                 <tr><td>Firmware</td><td>${d.firmware ? "v" + esc(d.firmware) : "-"}</td></tr>
+                <tr><td>Battery</td><td><span id="boat-info-battery" title="Read from the boat over LAN">${esc(boatBatteryText(id))}</span></td></tr>
                 <tr><td>Server</td><td><span id="boat-info-server" title="Last switch made from this browser">${esc(boatServerText(id))}</span>
                     <button id="boat-info-srv-prod" ${uiIsCloud() ? "disabled" : ""} title="${serverBtnTitle("prod")}">PROD</button>
                     <button id="boat-info-srv-dev" ${uiIsCloud() ? "disabled" : ""} title="${serverBtnTitle("dev")}">DEV</button></td></tr>
@@ -246,8 +286,9 @@ window.openBoatInfo = function (id) {
     document.getElementById("boat-info-mock").addEventListener("click", () => toggleBoatMock(id, !boatRecord(id)?.mock));
     document.getElementById("boat-info-srv-prod").addEventListener("click", () => setBoatServer(id, "prod"));
     document.getElementById("boat-info-srv-dev").addEventListener("click", () => setBoatServer(id, "dev"));
-    // Fill the Server row from the boat itself (one LAN round-trip, async).
+    // Fill the Server and Battery rows from the boat itself (LAN round-trips).
     loadBoatServer(id);
+    loadBoatBattery(id);
 };
 window.toggleBoatMock = async function (id, on) {
     const errEl = document.getElementById("boat-info-err");

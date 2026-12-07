@@ -203,6 +203,33 @@ async function handleServerState(req, res) {
 router.get("/devices/:id/server", handleServerState);
 router.get("/boats/:id/server", handleServerState);
 
+// GET /devices/:id/battery — the boat's own battery block, read from the
+// portal's /status over LAN. The battery lives only on the device (ADC on the
+// divider); nothing is stored server-side. Same 409/502 shape as /server, so
+// the boat-info row can say "unreachable over LAN" instead of showing a
+// stale value. Includes `charging` and `critical` from the firmware.
+async function handleBatteryState(req, res) {
+    const device = await getDevice(req.params.id);
+    if (!device) return res.status(404).json({ error: "Device not found" });
+    if (!device.ip) return res.status(409).json({ error: "no known LAN ip for device" });
+    try {
+        const r = await fetch(`http://${device.ip}/status`, { method: "GET", timeout: 8000 });
+        if (!r.ok) {
+            return res.status(502).json({ error: `device portal refused status (http ${r.status})` });
+        }
+        const body = await r.json().catch(() => ({}));
+        if (!body.battery) {
+            return res.status(502).json({ error: "device has no battery telemetry" });
+        }
+        return res.json({ deviceId: req.params.id, ip: device.ip, ...body.battery });
+    } catch (e) {
+        return res.status(502).json({ error: "device portal unreachable" });
+    }
+}
+
+router.get("/devices/:id/battery", handleBatteryState);
+router.get("/boats/:id/battery", handleBatteryState);
+
 router.put("/boats/:id", handleRename);
 
 router.post("/boats/:id/mock", handleMock);

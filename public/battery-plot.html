@@ -1,0 +1,153 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scarolina battery time series</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10151b;color:#dbe3ea;font:14px/1.5 system-ui,Segoe UI,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 20px 50px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:#8da0b2;font-size:13px;margin-bottom:18px}
+.card{background:#161e27;border:1px solid #26323e;border-radius:10px;padding:16px 18px;margin-bottom:16px}
+.kpis{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:16px}
+.kpi{background:#161e27;border:1px solid #26323e;border-radius:8px;padding:10px 14px;min-width:120px}
+.kpi .l{font-size:11px;color:#8da0b2;text-transform:uppercase;letter-spacing:.06em}
+.kpi .v{font-size:21px;font-weight:650;color:#7fd1a6}
+.controls{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:13px}
+.controls label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.controls .sw{display:inline-block;width:11px;height:3px;border-radius:2px}
+.controls select{background:#0d131a;color:#dbe3ea;border:1px solid #2a3744;border-radius:5px;padding:3px 6px}
+canvas{width:100%;height:360px;display:block}
+table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+th{text-align:left;color:#8da0b2;border-bottom:1px solid #2a3744;padding:6px 8px}
+td{padding:5px 8px;border-bottom:1px solid #1f2933}
+tr:hover td{background:#1b2530}
+</style></head><body><div class="wrap">
+<h1>Scarolina — battery time series</h1>
+<div class="sub" id="sub">loading…</div>
+<div class="kpis" id="kpis"></div>
+<div class="card">
+  <div class="controls" id="controls">
+    <label><input type="checkbox" data-k="v" checked><span class="sw" style="background:#7fd1a6"></span>voltage V</label>
+    <label><input type="checkbox" data-k="full" checked><span class="sw" style="background:#e0b34a"></span>full ref V</label>
+    <label><input type="checkbox" data-k="rawMv" checked><span class="sw" style="background:#6fa8dc"></span>raw ADC mV</label>
+    <label><input type="checkbox" data-k="pct" checked><span class="sw" style="background:#c98bd8"></span>charge %</label>
+    <label style="margin-left:auto">smooth
+      <select id="smooth">
+        <option value="0">off</option>
+        <option value="3">3</option>
+        <option value="5">5</option>
+        <option value="9">9</option>
+        <option value="15">15</option>
+        <option value="31">31</option>
+      </select>
+    </label>
+  </div>
+  <canvas id="c"></canvas>
+</div>
+<div class="card" style="max-height:280px;overflow:auto"><table>
+  <thead><tr><th>timestamp</th><th>V</th><th>full</th><th>raw mV</th><th>%</th></tr></thead>
+  <tbody id="tb"></tbody>
+</table></div>
+</div>
+<script>
+const REFRESH_MS = 60000;   // same cadence as log-battery.ps1
+let DATA = [];
+const c=document.getElementById('c'),g=c.getContext('2d');
+const SERIES=[{k:'v',col:'#7fd1a6',axis:0},{k:'full',col:'#e0b34a',axis:0},
+              {k:'rawMv',col:'#6fa8dc',axis:1},{k:'pct',col:'#c98bd8',axis:2}];
+function size(){const r=c.getBoundingClientRect(),d=window.devicePixelRatio||1;
+  c.width=r.width*d;c.height=r.height*d;g.setTransform(d,0,0,d,0,0);return r;}
+function num(s){const v=parseFloat(String(s).replace(',','.'));return isFinite(v)?v:null;}
+function visible(){const on={};document.querySelectorAll('#controls input[type=checkbox]')
+  .forEach(i=>on[i.dataset.k]=i.checked);return on;}
+function smoothWindow(){return parseInt(document.getElementById('smooth').value,10)||0;}
+// trailing moving average that ignores nulls; window 1 = raw
+function smooth(data,key,n){
+  if(n<=1)return data.map(d=>d[key]);
+  const out=[];let acc=[];
+  for(let i=0;i<data.length;i++){
+    if(data[i][key]!=null)acc.push(data[i][key]);
+    while(acc.length>n)acc.shift();
+    out.push(acc.length?acc.reduce((a,b)=>a+b,0)/acc.length:null);
+  }
+  return out;
+}
+async function load(){
+  try{
+    const res=await fetch('battery-timeseries.csv?t='+Date.now(),{cache:'no-store'});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    const txt=await res.text();
+    DATA=txt.trim().split(/\r?\n/).slice(1).map(line=>{
+      const p=line.split(';');if(p.length<3)return null;
+      return{t:p[0],v:num(p[1]),pct:num(p[2]),full:num(p[3]),rawMv:num(p[4])};
+    }).filter(Boolean);
+    document.getElementById('sub').textContent=
+      DATA.length+' samples · '+(DATA.length?DATA[DATA.length-1].t:'')+
+      ' · auto-refresh '+REFRESH_MS/1000+'s';
+  }catch(e){document.getElementById('sub').textContent='CSV load failed: '+e.message;}
+  render();
+}
+function lim(values,pad){
+  const v=values.filter(x=>x!=null&&isFinite(x));
+  if(!v.length)return[0,1];
+  let a=Math.min(...v),b=Math.max(...v);
+  if(b-a<pad){const m=(a+b)/2;a=m-pad/2;b=m+pad/2;}
+  a-=pad*.15;b+=pad*.15;return[a,b];
+}
+function render(){
+  const r=size(),L=52,R=56,T=14,B=30,W=r.width-L-R,H=r.height-T-B;
+  g.clearRect(0,0,r.width,r.height);
+  const on=visible(),n=smoothWindow();
+  const good=DATA.filter(d=>d.v!=null);
+  const vals={v:smooth(good,'v',n),full:smooth(good,'full',n),
+              rawMv:smooth(good,'rawMv',n),pct:smooth(good,'pct',n)};
+
+  // axes follow the visible series on each side
+  const showV=on.v||on.full;
+  const [vmin,vmax]=showV?lim([...vals.v,...vals.full],0.05):[0,1];
+  const [rmin,rmax]=on.rawMv?lim(vals.rawMv,20):[0,1];
+  const N=good.length;
+  const X=i=>L+(N<2?W/2:i*W/(N-1));
+  const Y=(val,axis)=>{
+    let a,b;if(axis===0){a=vmin;b=vmax;}else if(axis===1){a=rmin;b=rmax;}else{a=0;b=100;}
+    return T+H-(val-a)/(b-a)*H;
+  };
+  // grid + labels
+  g.strokeStyle='#26323e';g.lineWidth=1;g.font='11px system-ui';g.fillStyle='#8da0b2';
+  for(let i=0;i<=4;i++){
+    const y=T+i*H/4;g.beginPath();g.moveTo(L,y);g.lineTo(L+W,y);g.stroke();
+    g.textAlign='right';
+    if(showV)g.fillText((vmax-(vmax-vmin)*i/4).toFixed(2),L-7,y+4);
+    g.textAlign='left';
+    if(on.rawMv)g.fillText(Math.round(rmax-(rmax-rmin)*i/4)+'mV',L+W+7,y+4);
+  }
+  if(N>1){const step=Math.max(1,Math.floor(N/7));g.textAlign='center';
+    for(let i=0;i<N;i+=step)g.fillText(good[i].t.slice(5,16),X(i),r.height-9);}
+
+  // series
+  SERIES.forEach(s=>{
+    if(!on[s.k])return;
+    const arr=vals[s.k];
+    g.strokeStyle=s.col;g.lineWidth=2;g.beginPath();let started=false;
+    arr.forEach((val,i)=>{if(val==null)return;const x=X(i),y=Y(val,s.axis);
+      if(!started){g.moveTo(x,y);started=true;}else g.lineTo(x,y);});
+    g.stroke();
+  });
+
+  // KPIs (last raw value, not smoothed)
+  const last=good[good.length-1]||{};
+  document.getElementById('kpis').innerHTML=
+    [['Voltage',last.v!=null?last.v.toFixed(3)+' V':'—'],
+     ['Charge',last.pct!=null?last.pct+' %':'—'],
+     ['Full ref',last.full!=null?last.full.toFixed(3)+' V':'—'],
+     ['Raw ADC',last.rawMv!=null?last.rawMv+' mV':'—']]
+    .map(([l,v])=>'<div class="kpi"><div class="l">'+l+'</div><div class="v">'+v+'</div></div>').join('');
+  document.getElementById('tb').innerHTML=DATA.slice().reverse().map(d=>
+    '<tr><td>'+d.t+'</td><td>'+(d.v!=null?d.v.toFixed(3):'')+'</td><td>'+
+    (d.full!=null?d.full.toFixed(3):'')+'</td><td>'+(d.rawMv!=null?d.rawMv:'')+
+    '</td><td>'+(d.pct!=null?d.pct:'')+'</td></tr>').join('');
+}
+document.querySelectorAll('#controls input[type=checkbox]').forEach(i=>i.addEventListener('change',render));
+document.getElementById('smooth').addEventListener('change',render);
+load();setInterval(load,REFRESH_MS);window.addEventListener('resize',render);
+</script></body></html>
