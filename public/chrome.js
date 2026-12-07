@@ -199,7 +199,7 @@ function rectsOverlap(a, b) {
 const PANEL_IDS = [
     "device-panel", "wind-panel", "course-panel", "session-panel",
     "session-create-panel", "session-detail-panel", "settings-panel",
-    "clean-panel", "features-panel", "builder-panel",
+    "clean-panel", "features-panel", "builder-panel", "boat-session-panel",
 ];
 
 // If el (just shown/grown) covers another open floating panel, cascade it

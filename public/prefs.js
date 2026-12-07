@@ -64,7 +64,7 @@ function saveUI() {
                 "features-panel": document.getElementById("features-panel")?.style.display,
                 "session-detail-panel": document.getElementById("session-detail-panel")?.style.display,
             },
-            panelPos: ["device-panel", "wind-panel", "course-panel", "session-panel", "session-create-panel", "session-detail-panel", "settings-panel", "clean-panel", "features-panel", "builder-panel"].reduce((acc, id) => {
+            panelPos: ["device-panel", "wind-panel", "course-panel", "session-panel", "session-create-panel", "session-detail-panel", "settings-panel", "clean-panel", "features-panel", "builder-panel", "boat-session-panel"].reduce((acc, id) => {
                 const el = document.getElementById(id);
                 // The pane's ANCHOR, not where it happens to sit right now.
                 // While the window is small a pane is displayed clamped, and
@@ -82,6 +82,8 @@ function saveUI() {
         };
         localStorage.setItem(UI_KEY, JSON.stringify(data));
     } catch {}
+    // Deep-linkable screens: the hash always mirrors the state above.
+    try { if (typeof syncDeepLink === "function") syncDeepLink(); } catch {}
 }
 function loadUI() {
     try {

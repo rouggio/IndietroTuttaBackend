@@ -28,6 +28,103 @@ function getDayBounds() {
     const r = getCurrentRange();
     return { start: r.start, end: r.end };
 }
+// Per-boat summary for the data the timeline is showing. allPoints is already
+// trimmed to the current range by refreshTracks (a dragged range becomes that
+// range), so these numbers describe exactly what is on screen. Distance and
+// average use the SAME trip split as the stripes and the speed graph, so a gap
+// between trips is neither miles nor time (a leg nobody sailed). Average is
+// distance over time so it lines up with the miles figure; the sample mean is
+// the fallback when the fixes carry no usable interval.
+function timelineStatsForDevice(deviceId) {
+    let maxKn = null, speedSum = 0, speedN = 0, distM = 0, durMs = 0, fixes = 0;
+    let firstMs = null, lastMs = null;
+    getTripsForDevice(deviceId).forEach(trip => {
+        let prev = null;
+        for (const p of trip) {
+            fixes++;
+            const t = fixMs(p);
+            if (t) {
+                if (firstMs === null || t < firstMs) firstMs = t;
+                if (lastMs === null || t > lastMs) lastMs = t;
+            }
+            if (typeof p.speed === "number" && !isNaN(p.speed)) {
+                if (maxKn === null || p.speed > maxKn) maxKn = p.speed;
+                speedSum += p.speed; speedN++;
+            }
+            if (prev) {
+                const dt = fixMs(p) - fixMs(prev);
+                if (dt > 0) { distM += metresBetween(prev, p); durMs += dt; }
+            }
+            prev = p;
+        }
+    });
+    const distNm = distM / 1852;
+    const avgKn = durMs > 0 ? (distM / (durMs / 3600000)) / 1852 : (speedN ? speedSum / speedN : null);
+    // Duration = first to last available fix in the highlighted range (gaps
+    // included), as asked (user, 2026-12-07). Avg above stays on moving time,
+    // so it equals miles/duration only when the range has no idle gaps.
+    const spanMs = (firstMs !== null && lastMs !== null) ? Math.max(0, lastMs - firstMs) : 0;
+    return { maxKn, avgKn, distNm, fixes, spanMs };
+}
+function fmtKn(v) { return (v == null || isNaN(v)) ? "-" : v.toFixed(1); }
+function fmtDuration(ms) {
+    if (!(ms > 0)) return "-";
+    const totalSec = Math.round(ms / 1000);
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const mmss = `${m}:${String(s).padStart(2, "0")}`;
+    if (d > 0) return `${d}d ${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    return mmss;
+}
+// Boat-session pane (user, 2026-12-07): clicking a stripe's name opens a small
+// floating pane with that boat's max/avg speed and distance for exactly the
+// data on the timeline. It re-renders with the tracks, so dragging a new range
+// updates the numbers while it stays open.
+let boatSessionId = null;
+function renderBoatSessionPanel() {
+    const body = document.getElementById("boat-session-body");
+    if (!body) return;
+    if (!boatSessionId) {
+        body.innerHTML = `<div class="device-meta">Click a boat name on the timeline.</div>`;
+        return;
+    }
+    const st = timelineStatsForDevice(boatSessionId);
+    const r = getDayBounds();
+    body.innerHTML = `
+        <div class="bs-stat"><span>Max speed</span><b>${fmtKn(st.maxKn)} kn</b></div>
+        <div class="bs-stat"><span>Avg speed</span><b>${fmtKn(st.avgKn)} kn</b></div>
+        <div class="bs-stat"><span>Miles</span><b>${st.distNm.toFixed(2)} nm</b></div>
+        <div class="bs-stat"><span>Duration</span><b>${fmtDuration(st.spanMs)}</b></div>
+        <div class="device-meta" style="margin-top:8px">${escHtml(fmtDateTime(r.start))} &rarr; ${escHtml(fmtDateTime(r.end))}<br>${st.fixes} fix${st.fixes === 1 ? "" : "es"}</div>`;
+}
+function refreshBoatSessionIfOpen() {
+    if (!boatSessionId) return;
+    if (typeof panelVisible === "function" && panelVisible(document.getElementById("boat-session-panel"))) {
+        renderBoatSessionPanel();
+    }
+}
+function openBoatSession(deviceId) {
+    boatSessionId = deviceId;
+    const title = document.getElementById("boatSessionTitle");
+    if (title) title.textContent = `Boat ${boatDisplayName(deviceId)} Session`;
+    renderBoatSessionPanel();
+    const el = document.getElementById("boat-session-panel");
+    if (!el) return;
+    el.style.display = "block";
+    try { bringPanelToFront(el); } catch {}
+    // Deep links carry the open pane (which boat) — see deeplink.js.
+    try { if (typeof syncDeepLink === "function") syncDeepLink(); } catch {}
+    requestAnimationFrame(() => { try { settleAllPanels(); } catch {} });
+}
+document.getElementById("boatSessionClose")?.addEventListener("click", () => {
+    const el = document.getElementById("boat-session-panel");
+    if (el) el.style.display = "none";
+    boatSessionId = null;
+    try { if (typeof syncDeepLink === "function") syncDeepLink(); } catch {}
+});
 function updateTimelineTracks() {
     if (!timelineTracksEl) return;
     // always clear first — stale stripes must not survive selection/data changes
@@ -51,6 +148,7 @@ function updateTimelineTracks() {
         empty.className = "timeline-empty";
         empty.textContent = "no data";
         timelineTracksEl.appendChild(empty);
+        refreshBoatSessionIfOpen();
         return;
     }
     // one stacked stripe per boat
@@ -98,12 +196,19 @@ function updateTimelineTracks() {
         // (user, 2026-11-05). It sits inside the row rather than in a gutter so the
         // time axis keeps its full width: the cursor, the range selection, the
         // hover readout and the speed overlay all map 0..100% of the tracks area,
-        // and a label column would shift everything but those.
+        // and a label column would shift everything but those. Clicking the name
+        // opens the boat-session pane (user, 2026-12-07); the pointer events are
+        // swallowed so the row's drag-select/scrub cannot start on the label.
         const nameEl = document.createElement("div");
         nameEl.className = "timeline-name";
         nameEl.style.color = colorForDevice(id);
         nameEl.textContent = boatDisplayName(id);
-        nameEl.title = boatDisplayName(id);
+        nameEl.title = `Boat ${boatDisplayName(id)} session stats`;
+        const swallow = e => e.stopPropagation();
+        nameEl.addEventListener("mousedown", swallow);
+        nameEl.addEventListener("pointerdown", swallow);
+        nameEl.addEventListener("touchstart", swallow, { passive: true });
+        nameEl.addEventListener("click", e => { e.stopPropagation(); openBoatSession(id); });
         track.appendChild(nameEl);
         timelineTracksEl.appendChild(track);
     });
@@ -146,6 +251,7 @@ function updateTimelineTracks() {
         });
         timelineTracksEl.parentElement.prepend(svg);
     }
+    refreshBoatSessionIfOpen();
 }
 function interpolatePosition(deviceId, timeMs) {
     const trips = getTripsForDevice(deviceId);
@@ -323,6 +429,12 @@ function hideTimeline() {
     try {
         const p = document.getElementById("playback");
         if (p) p.style.display = "none";
+    } catch {}
+    // The boat-session pane describes data on the timeline, so it goes with it.
+    try {
+        const p = document.getElementById("boat-session-panel");
+        if (p) p.style.display = "none";
+        boatSessionId = null;
     } catch {}
 }
 playBtn.addEventListener("click", () => {

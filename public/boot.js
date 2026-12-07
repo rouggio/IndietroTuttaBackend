@@ -5,7 +5,23 @@ if (UI.isLive) { try { hideTimeline(); } catch {} }
 // Startup calls only, and only ones that can resolve every name: the session
 // filter chips live in race.js, which loads above this file.
 try { wireSessionFilters(); } catch (e) { console.error("boot: wireSessionFilters", e); }
-refresh(true);
+// A shared link is the screen: apply it before the first fetch so the range,
+// the boats and the panels all agree on what to load. A linked SESSION resolves
+// after its row lands, so wait for it before that first fetch; then seed the
+// address bar with the state that is actually in effect.
+let linkReady = null;
+try { linkReady = applyDeepLink(); } catch (e) { console.error("boot: applyDeepLink", e); }
+const bootAfterLink = (entered) => {
+    try { syncDeepLink(); } catch {}
+    // A session view refreshes itself when it is entered; anything else (or a
+    // session that vanished) still needs the first fetch here.
+    if (!entered) refresh(true);
+};
+if (linkReady && typeof linkReady.then === "function") {
+    linkReady.then(bootAfterLink, () => bootAfterLink(false));
+} else {
+    bootAfterLink(false);
+}
 refreshDevices();
 
 setInterval(() => {
@@ -54,6 +70,7 @@ makeFloatingDraggable(document.getElementById("session-create-panel"));
 makeFloatingDraggable(document.getElementById("session-detail-panel"));
 makeFloatingDraggable(document.getElementById("settings-panel"));
 makeFloatingDraggable(document.getElementById("clean-panel"));
+makeFloatingDraggable(document.getElementById("boat-session-panel"));
 makeFloatingDraggable(document.getElementById("features-panel"));
 makeFloatingDraggable(document.getElementById("builder-panel"));
 // Panes restored visible by loadUI() can come back at the same stale

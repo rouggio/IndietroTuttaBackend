@@ -77,7 +77,11 @@ function renderBoatPanel(panel) {
     // to exist. `!p` used to hide it, so a boat that has never sent a point (a
     // freshly flashed board with no GPS lock, a device that just joined) was
     // clickable in the boats list and visibly did nothing at all.
-    if (!panel.open) { div.style.display = "none"; panel.renderedKey = null; return; }
+    if (!panel.open) {
+        div.style.display = "none"; panel.renderedKey = null;
+        try { if (typeof syncDeepLink === "function") syncDeepLink(); } catch {}
+        return;
+    }
     const name = boatDisplayName(panel.id, p);
     const rec = boatRecord(panel.id);
     // skip rebuild when nothing changed — keeps links clickable during playback
@@ -111,6 +115,7 @@ function renderBoatPanel(panel) {
         ${p ? `<a href="#" style="font-size:12px;color:#2563eb" onclick="toggleBoatMore(event,'${panel.id}');return false">${panel.expanded ? "less..." : "more..."}</a>` : ""}
     `;
     div.style.display = "block";
+    try { if (typeof syncDeepLink === "function") syncDeepLink(); } catch {}
 }
 window.toggleBoatMore = function (e, id) {
     if (e) e.stopPropagation();
